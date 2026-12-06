@@ -73,7 +73,9 @@ jobs:
 
   deploy-backend:
     needs: [changes, backend-test]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.backend == 'true'
+    # Disabled for now (no GCP deployment). Original condition:
+    # if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.backend == 'true'
+    if: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -159,7 +161,9 @@ jobs:
 
   deploy-frontend:
     needs: [changes, frontend-test]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.frontend == 'true'
+    # Disabled for now (no GCP deployment). Original condition:
+    # if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.frontend == 'true'
+    if: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
