@@ -39,6 +39,7 @@ class LangGraphBuilder:
         prompt_template_factory: Callable[[str, str], str],
         db,
         full_schema: str,
+        llm_without_tools: Any = None,
     ):
         """
         Initialize the graph builder with dynamic schema pruning support.
@@ -49,12 +50,13 @@ class LangGraphBuilder:
             prompt_template_factory: Function to create prompt template with schema (pruned_schema, user_query) -> system_prompt
             db: Database instance (for schema pruning)
             full_schema: Full database schema for pruning
+            llm_without_tools: Unbound LLM instance for synthesis phase (no tool calling)
         """
         self.tools = tools
         self.llm_with_tools = llm_with_tools
+        self.llm_without_tools = llm_without_tools
         self.prompt_template_factory = prompt_template_factory
         self.db = db
-        self.full_schema = full_schema
         self.full_schema = full_schema
         self.schema_pruner = TennisSchemaPruner(full_schema)
 
@@ -83,10 +85,8 @@ class LangGraphBuilder:
                         try:
                             # Try to parse as a list to verify it's SQL results
                             parsed = ast.literal_eval(content_stripped)
-                            if isinstance(parsed, list) and len(parsed) > 0:
-                                # Check if it's a list of lists (typical SQL result format)
-                                if isinstance(parsed[0], list):
-                                    return True
+                            if isinstance(parsed, list):
+                                return True
                         except (ValueError, SyntaxError):
                             pass
         return False
@@ -127,10 +127,9 @@ class LangGraphBuilder:
                     ):
                         try:
                             parsed = ast.literal_eval(content_stripped)
-                            if isinstance(parsed, list) and len(parsed) > 0:
-                                if isinstance(parsed[0], list):
-                                    sql_result_msg = msg
-                                    break
+                            if isinstance(parsed, list):
+                                sql_result_msg = msg
+                                break
                         except (ValueError, SyntaxError):
                             pass
 
@@ -210,39 +209,50 @@ class LangGraphBuilder:
             """Calls the LLM to decide the next step with pruned schema."""
             messages = state["messages"]
 
-            # Phase 1: Determine user_query and phase
-            user_query = state.get("user_query")
-            if not user_query:
-                # First time, extract user query and set phase
-                for msg in reversed(messages):
-                    if isinstance(msg, HumanMessage):
-                        content = msg.content
-                        if isinstance(content, str):
-                            user_query = content
-                        elif isinstance(content, list) and len(content) > 0:
-                            user_query = (
-                                str(content[0].get("text", ""))
-                                if isinstance(content[0], dict)
-                                else str(content[0])
-                            )
-                        else:
-                            user_query = str(content)
-                        break
-                phase = "query_generation"
-            else:
-                # Subsequent calls, get phase from state, default to query_generation
-                phase = state.get("phase", "query_generation")
+            # Phase 1: Determine user_query from the most recent HumanMessage
+            last_human_index = -1
+            user_query = ""
+            for i, msg in enumerate(messages):
+                if isinstance(msg, HumanMessage):
+                    last_human_index = i
+                    content = msg.content
+                    if isinstance(content, str):
+                        user_query = content
+                    elif isinstance(content, list) and len(content) > 0:
+                        user_query = (
+                            str(content[0].get("text", ""))
+                            if isinstance(content[0], dict)
+                            else str(content[0])
+                        )
+                    else:
+                        user_query = str(content)
 
-            # Phase 2: Check for phase transition
-            if phase == "query_generation" and self._has_sql_results(messages):
+            current_turn_messages = (
+                messages[last_human_index:] if last_human_index >= 0 else messages
+            )
+
+            # Phase 2: Check for phase transition based on current turn messages
+            has_sql = self._has_sql_results(current_turn_messages)
+            current_tool_turns = len(
+                [
+                    m
+                    for m in current_turn_messages
+                    if isinstance(m, AIMessage) and getattr(m, "tool_calls", None)
+                ]
+            )
+
+            # If SQL query results are present or max tool turns reached, transition to synthesis
+            if has_sql or current_tool_turns >= 3:
                 phase = "synthesis"
+            else:
+                phase = "query_generation"
 
             # Phase 3: Act based on phase
-            return_state: Dict[str, Any] = {"user_query": user_query}  # always preserve user_query
+            return_state: Dict[str, Any] = {"user_query": user_query}
 
             if phase == "synthesis":
-                # Use synthesis prompt with trimmed messages
-                trimmed_messages = self._trim_messages_for_synthesis(messages)
+                # Use synthesis prompt with trimmed messages from current turn
+                trimmed_messages = self._trim_messages_for_synthesis(current_turn_messages)
                 system_prompt = TennisPromptBuilder.create_synthesis_system_prompt()
 
                 return_state["phase"] = "complete"  # Next state is 'complete'
@@ -254,21 +264,97 @@ class LangGraphBuilder:
 
                 return_state["phase"] = "query_generation"
                 return_state["pruned_schema"] = pruned_schema
-                current_messages = messages
+                current_messages = current_turn_messages
 
             # Create and invoke prompt
             prompt_template = ChatPromptTemplate.from_messages(
                 [("system", system_prompt), ("human", "{messages}")]
             )
+            formatted_prompt = prompt_template.format_prompt(messages=current_messages)
 
-            response = self.llm_with_tools.invoke(
-                prompt_template.format_prompt(messages=current_messages)
-            )
+            if phase == "synthesis":
+                # Use unbound LLM during synthesis so the model cannot trigger more tool calls
+                synthesis_llm = self.llm_without_tools or self.llm_with_tools
+                response = synthesis_llm.invoke(formatted_prompt)
+            else:
+                response = self.llm_with_tools.invoke(formatted_prompt)
+                # Auto-extract tool calls if the local model rendered them as text/JSON in content
+                self._extract_tool_calls_from_content(response)
 
             return_state["messages"] = cast(List[BaseMessage], [response])
             return return_state
 
         return call_agent
+
+    def _extract_tool_calls_from_content(self, message: Any) -> None:
+        """
+        Extract tool calls if the model outputted them as JSON/text in content
+        instead of the structured tool_calls field (common with open-weights/local models).
+        """
+        if not isinstance(message, AIMessage) or getattr(message, "tool_calls", None):
+            return
+        content = message.content
+        if not isinstance(content, str):
+            return
+        text = content.strip()
+        if text.startswith("```json"):
+            text = text[7:]
+            if text.endswith("```"):
+                text = text[:-3]
+            text = text.strip()
+        elif text.startswith("```"):
+            text = text[3:]
+            if text.endswith("```"):
+                text = text[:-3]
+            text = text.strip()
+
+        if text.startswith("{") and not text.endswith("}"):
+            text += "}"
+
+        import json
+        import uuid
+        import re
+
+        data = None
+        if "{" in text and "}" in text:
+            try:
+                data = json.loads(text)
+            except Exception:
+                pass
+
+        if not data or not isinstance(data, dict) or "name" not in data:
+            # Fallback to regex pattern matching for {"name": "tool_name", ...}
+            m_name = re.search(r'"name":\s*"([^"]+)"', text)
+            if m_name:
+                tool_name = m_name.group(1)
+                m_query = re.search(r'"query":\s*"([^"]+)"', text)
+                m_terms = re.search(r'"terms":\s*(\[[^\]]*\]|"[^"]*")', text)
+                args: Dict[str, Any] = {}
+                if m_query:
+                    args = {"query": m_query.group(1)}
+                elif m_terms:
+                    try:
+                        args = {"terms": json.loads(m_terms.group(1))}
+                    except Exception:
+                        args = {"terms": m_terms.group(1)}
+                data = {"name": tool_name, "arguments": args}
+
+        if isinstance(data, dict) and "name" in data:
+            args = data.get("arguments", data.get("parameters", {}))
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    args = {"query": args}
+            message.tool_calls = [
+                {
+                    "name": data["name"],
+                    "args": args if isinstance(args, dict) else {"query": args},
+                    "id": f"call_{uuid.uuid4().hex[:8]}",
+                }
+            ]
+            # Clear raw tool call JSON from text content so it is not treated as final text answer
+            message.content = ""
 
     def create_tool_node(self):
         """
@@ -443,8 +529,14 @@ class LangGraphBuilder:
 
         def should_continue(state: AgentState):
             """Decide whether to continue with tools or finish."""
-            # The ReAct agent returns an AIMessage with tool_calls if it needs to act.
-            last_message = state["messages"][-1]
+            if state.get("phase") == "complete":
+                return "end"
+
+            messages = state.get("messages", [])
+            if not messages:
+                return "end"
+
+            last_message = messages[-1]
             if (
                 isinstance(last_message, AIMessage)
                 and hasattr(last_message, "tool_calls")
