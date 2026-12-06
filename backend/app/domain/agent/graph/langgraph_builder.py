@@ -39,6 +39,7 @@ class LangGraphBuilder:
         prompt_template_factory: Callable[[str, str], str],
         db,
         full_schema: str,
+        llm_without_tools: Any = None,
     ):
         """
         Initialize the graph builder with dynamic schema pruning support.
@@ -49,12 +50,13 @@ class LangGraphBuilder:
             prompt_template_factory: Function to create prompt template with schema (pruned_schema, user_query) -> system_prompt
             db: Database instance (for schema pruning)
             full_schema: Full database schema for pruning
+            llm_without_tools: Unbound LLM instance for synthesis phase (no tool calling)
         """
         self.tools = tools
         self.llm_with_tools = llm_with_tools
+        self.llm_without_tools = llm_without_tools
         self.prompt_template_factory = prompt_template_factory
         self.db = db
-        self.full_schema = full_schema
         self.full_schema = full_schema
         self.schema_pruner = TennisSchemaPruner(full_schema)
 
@@ -268,13 +270,16 @@ class LangGraphBuilder:
             prompt_template = ChatPromptTemplate.from_messages(
                 [("system", system_prompt), ("human", "{messages}")]
             )
+            formatted_prompt = prompt_template.format_prompt(messages=current_messages)
 
-            response = self.llm_with_tools.invoke(
-                prompt_template.format_prompt(messages=current_messages)
-            )
-
-            # Auto-extract tool calls if the local model rendered them as text/JSON in content
-            self._extract_tool_calls_from_content(response)
+            if phase == "synthesis":
+                # Use unbound LLM during synthesis so the model cannot trigger more tool calls
+                synthesis_llm = self.llm_without_tools or self.llm_with_tools
+                response = synthesis_llm.invoke(formatted_prompt)
+            else:
+                response = self.llm_with_tools.invoke(formatted_prompt)
+                # Auto-extract tool calls if the local model rendered them as text/JSON in content
+                self._extract_tool_calls_from_content(response)
 
             return_state["messages"] = cast(List[BaseMessage], [response])
             return return_state
@@ -524,6 +529,9 @@ class LangGraphBuilder:
 
         def should_continue(state: AgentState):
             """Decide whether to continue with tools or finish."""
+            if state.get("phase") == "complete":
+                return "end"
+
             messages = state.get("messages", [])
             if not messages:
                 return "end"

@@ -62,7 +62,7 @@ def setup_langgraph_agent():
 
     # Build graph with dynamic schema support
     graph_builder = LangGraphBuilder(
-        all_tools, llm_with_tools, create_prompt_template, db, full_schema
+        all_tools, llm_with_tools, create_prompt_template, db, full_schema, llm_without_tools=llm
     )
 
     # Build the runnable LangGraph agent with all dependencies
