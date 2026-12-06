@@ -181,17 +181,22 @@ async def root():
 
     if environment != "production":
         available_endpoints: List[Dict[str, Any]] = []
-        for route in app.routes:
-            if hasattr(route, "path") and route.path.startswith("/api"):
-                # Handle different route types (APIRoute, Mount, etc.)
-                methods = []
-                if hasattr(route, "methods"):
-                    methods = [m for m in route.methods if m not in ["OPTIONS", "HEAD"]]
-                
-                route_name = getattr(route, "name", "unknown")
-                
+        openapi_paths = app.openapi().get("paths", {})
+        for path, path_item in openapi_paths.items():
+            if path.startswith("/api"):
+                methods = [
+                    m.upper()
+                    for m in path_item.keys()
+                    if m.upper() not in ["OPTIONS", "HEAD", "PARAMETERS"]
+                ]
+                first_op = next(iter(path_item.values()), {})
+                route_name = (
+                    first_op.get("operationId", "unknown")
+                    if isinstance(first_op, dict)
+                    else "unknown"
+                )
                 available_endpoints.append(
-                    {"path": route.path, "methods": methods, "name": route_name}
+                    {"path": path, "methods": methods, "name": route_name}
                 )
         response["endpoints"] = available_endpoints
         response["docs_url"] = "/docs"
