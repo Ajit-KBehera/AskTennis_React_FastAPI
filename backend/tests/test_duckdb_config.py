@@ -34,6 +34,28 @@ class TestDatabaseFactoryTypes:
             assert config.get_db_type() == "duckdb"
             assert "duckdb:///test.db" in config.db_path
 
+    def test_development_ignores_instance_connection_name(self):
+        """Local dev stays on SQLite even if INSTANCE_CONNECTION_NAME is set."""
+        with patch.dict(
+            os.environ,
+            {
+                "ENVIRONMENT": "development",
+                "INSTANCE_CONNECTION_NAME": "proj:region:inst",
+            },
+            clear=True,
+        ):
+            config = DatabaseFactory.create_config()
+            assert isinstance(config, SQLiteConfig)
+            assert config.get_db_type() == "sqlite"
+
+    def test_production_requires_cloud_sql_config(self):
+        """Production fails fast instead of silently falling back to SQLite."""
+        import pytest
+
+        with patch.dict(os.environ, {"ENVIRONMENT": "production"}, clear=True):
+            with pytest.raises(ValueError, match="Cloud SQL configuration is required"):
+                DatabaseFactory.create_config()
+
 
 class TestDuckDBConfig:
     """Test DuckDBConfig behavior."""

@@ -27,7 +27,7 @@ def setup_langgraph_agent():
     config = Config()
 
     print(
-        f"--- Initializing LangGraph Agent with {config.llm_provider.capitalize()} ({config.model_name}) ---"
+        f"--- Initializing LangGraph Agent with Gemini ({config.model_name}) ---"
     )
 
     # Validate configuration
@@ -39,10 +39,6 @@ def setup_langgraph_agent():
         db_config=config.db_config,
         model=config.model_name,
         temperature=config.temperature,
-        gcp_project_id=config.gcp_project_id,
-        gcp_location=config.gcp_location,
-        provider=config.llm_provider,
-        base_url=config.ollama_base_url,
     )
 
     # Add tennis mapping tools (cached via @lru_cache on parent function)
@@ -69,6 +65,6 @@ def setup_langgraph_agent():
     runnable_graph = graph_builder.build_graph()
 
     print(
-        f"--- LangGraph Agent Compiled Successfully with {config.llm_provider.capitalize()} ({config.model_name}) ---"
+        f"--- LangGraph Agent Compiled Successfully with Gemini ({config.model_name}) ---"
     )
     return runnable_graph

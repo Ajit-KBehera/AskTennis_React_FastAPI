@@ -34,13 +34,8 @@ AUTH_DB_NAME = os.getenv("AUTH_DB_NAME")
 AUTH_DB_USER = os.getenv("AUTH_DB_USER")
 AUTH_DB_PASSWORD = os.getenv("AUTH_DB_PASSWORD")
 
-# LLM Configuration
-DEFAULT_LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").lower()
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-DEFAULT_MODEL = os.getenv(
-    "DEFAULT_MODEL",
-    "qwen2.5-coder:7b" if DEFAULT_LLM_PROVIDER == "ollama" else "gemini-1.5-flash",
-)
+# LLM Configuration (Gemini API)
+DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "gemini-2.5-flash")
 DEFAULT_TEMPERATURE = 0
 
 # Application Configuration

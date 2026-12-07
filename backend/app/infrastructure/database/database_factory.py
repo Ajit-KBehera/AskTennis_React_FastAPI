@@ -22,19 +22,23 @@ class DatabaseFactory:
     """
 
     @staticmethod
-    def _is_cloud_sql_config() -> bool:
+    def _is_cloud_sql_mode() -> bool:
         """
-        Check if Cloud SQL configuration is available.
-        Only checks environment variables in the FastAPI version.
+        Determine whether GCP Cloud SQL should be used.
 
-        Returns:
-            True if Cloud SQL configuration is detected, False otherwise
+        Local dev (ENVIRONMENT=development, default) stays on local SQLite/DuckDB
+        unless DB_TYPE=cloudsql is explicitly set.
+        Production (ENVIRONMENT=production) uses Cloud SQL unless overridden by
+        DB_TYPE=sqlite or DB_TYPE=duckdb.
         """
-        # Fall back to environment variable (loaded from .env file or system env vars)
-        if os.getenv("INSTANCE_CONNECTION_NAME"):
+        environment = os.getenv("ENVIRONMENT", "development").strip().lower()
+        db_type = os.getenv("DB_TYPE", "").strip().lower()
+
+        if db_type == "cloudsql":
             return True
-
-        return False
+        if db_type in ("sqlite", "duckdb"):
+            return False
+        return environment == "production"
 
     @staticmethod
     def create_config(
@@ -45,68 +49,52 @@ class DatabaseFactory:
         """
         Create a database configuration instance based on environment settings.
 
-        Args:
-            db_path: Optional database path (for SQLite/DuckDB). If None, uses DEFAULT_TENNIS_DB_PATH.
-            force_sqlite: Force SQLite configuration even if Cloud SQL is available
-            force_cloud_sql: Force Cloud SQL configuration (will fail if config is missing)
-
-        Returns:
-            DatabaseConfig instance (SQLiteConfig, DuckDBConfig, or CloudSQLConfig)
-
-        Raises:
-            ValueError: If force_cloud_sql is True but Cloud SQL config is missing
+        - Local dev (ENVIRONMENT=development): uses local SQLite (or DuckDB).
+        - GCP deployment (ENVIRONMENT=production or DB_TYPE=cloudsql): uses Cloud SQL
+          and fails fast if Cloud SQL configuration is incomplete.
         """
-        # Check environment for explicit DB type
-        db_type = os.getenv("DB_TYPE", "").lower()
+        db_type = os.getenv("DB_TYPE", "").strip().lower()
 
-        # Check if we should use Cloud SQL
-        use_cloud_sql = False
+        if force_sqlite:
+            return SQLiteConfig(db_path)
 
-        if force_cloud_sql:
-            use_cloud_sql = True
-        elif not force_sqlite and db_type != "sqlite" and db_type != "duckdb":
-            use_cloud_sql = DatabaseFactory._is_cloud_sql_config()
+        if db_type == "duckdb" or (db_path and db_path.startswith("duckdb://")):
+            return DuckDBConfig(db_path)
 
-        if use_cloud_sql:
-            # Create Cloud SQL configuration
+        if force_cloud_sql or DatabaseFactory._is_cloud_sql_mode():
             config = CloudSQLConfig(
                 db_name=TENNIS_DB_NAME,
                 db_user=TENNIS_DB_USER,
                 db_password=TENNIS_DB_PASSWORD,
             )
             if not config.validate():
-                if force_cloud_sql:
-                    raise ValueError(
-                        "Cloud SQL configuration is required but missing. "
-                        "Please set INSTANCE_CONNECTION_NAME, DB_USER, and DB_PASSWORD."
-                    )
-                # Fall back to SQLite if not forced
-                print(
-                    "WARNING: Cloud SQL configuration incomplete, falling back to SQLite"
+                raise ValueError(
+                    "Cloud SQL configuration is required in production/cloudsql mode. "
+                    "Please set INSTANCE_CONNECTION_NAME, TENNIS_DB_USER, and TENNIS_DB_PASSWORD."
                 )
-                return SQLiteConfig(db_path)
             return config
-        elif db_type == "duckdb" or (db_path and db_path.startswith("duckdb://")):
-            # Create DuckDB configuration
-            return DuckDBConfig(db_path)
-        else:
-            # Create SQLite configuration (default)
-            return SQLiteConfig(db_path)
+
+        return SQLiteConfig(db_path)
 
     @staticmethod
     def create_auth_config(force_sqlite: bool = False) -> DatabaseConfig:
         """
         Create a database configuration specifically for authentication/identity.
-        Uses Cloud SQL if available, otherwise falls back to SQLite.
+        Uses Cloud SQL in production/cloudsql mode, otherwise local SQLite.
         """
-        if not force_sqlite and DatabaseFactory._is_cloud_sql_config():
-            return DatabaseFactory.create_cloud_sql_config(
+        if not force_sqlite and DatabaseFactory._is_cloud_sql_mode():
+            config = DatabaseFactory.create_cloud_sql_config(
                 db_name=AUTH_DB_NAME,
                 db_user=AUTH_DB_USER,
                 db_password=AUTH_DB_PASSWORD,
             )
-        
-        # Fallback to local auth sqlite file
+            if not config.validate():
+                raise ValueError(
+                    "Auth Cloud SQL configuration is required in production/cloudsql mode. "
+                    "Please set INSTANCE_CONNECTION_NAME, AUTH_DB_USER, and AUTH_DB_PASSWORD."
+                )
+            return config
+
         auth_db_path = os.getenv("AUTH_DB_PATH", DEFAULT_AUTH_DB_PATH)
         return SQLiteConfig(auth_db_path)
 

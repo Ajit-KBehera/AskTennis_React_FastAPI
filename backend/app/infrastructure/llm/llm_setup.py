@@ -41,27 +41,19 @@ class LLMFactory:
 
     @staticmethod
     def setup_llm_components(
-        api_key: Optional[str],
+        api_key: str,
         db_config: DatabaseConfig,
         model: str,
         temperature: float,
-        gcp_project_id: Optional[str] = None,
-        gcp_location: Optional[str] = None,
-        provider: str = "gemini",
-        base_url: Optional[str] = None,
     ) -> tuple[BaseChatModel, SQLDatabase, List]:
         """
         Setup all LLM components in one call.
 
         Args:
-            api_key: Google API key (optional if using Ollama or Vertex AI)
+            api_key: Google Gemini API key
             db_config: DatabaseConfig instance (SQLiteConfig or CloudSQLConfig)
-            model: Model name
+            model: Gemini model name
             temperature: Temperature setting
-            gcp_project_id: Optional GCP project ID for Vertex AI
-            gcp_location: Optional GCP region/location for Vertex AI
-            provider: LLM provider ("ollama" or "gemini")
-            base_url: Base URL for Ollama service
 
         Returns:
             Tuple of (llm, db, tools)
@@ -71,10 +63,6 @@ class LLMFactory:
             api_key=api_key,
             model=model,
             temperature=temperature,
-            gcp_project_id=gcp_project_id,
-            gcp_location=gcp_location,
-            provider=provider,
-            base_url=base_url,
         )
 
         # Create database connection from app.core.config
@@ -87,53 +75,24 @@ class LLMFactory:
 
     @staticmethod
     def create_llm(
-        api_key: Optional[str] = None,
-        model: str = "qwen2.5-coder:7b",
+        api_key: str,
+        model: str = "gemini-2.5-flash",
         temperature: float = 0.0,
-        gcp_project_id: Optional[str] = None,
-        gcp_location: Optional[str] = None,
-        provider: str = "gemini",
-        base_url: Optional[str] = None,
     ) -> BaseChatModel:
         """
-        Create a BaseChatModel instance (Ollama, Gemini, or Vertex AI).
+        Create a ChatGoogleGenerativeAI instance using the Gemini API.
 
         Args:
-            api_key: Google API key (if using Gemini)
-            model: Model name (e.g., qwen2.5-coder:7b or gemini-1.5-flash)
+            api_key: Google Gemini API key
+            model: Model name (e.g., gemini-2.5-flash)
             temperature: Temperature setting
-            gcp_project_id: Optional GCP project ID for Vertex AI
-            gcp_location: Optional GCP region/location for Vertex AI
-            provider: LLM provider name ("ollama", "gemini")
-            base_url: Optional host URL for Ollama (defaults to http://localhost:11434)
 
         Returns:
             Configured BaseChatModel instance
         """
-        if provider == "ollama":
-            try:
-                from langchain_ollama import ChatOllama
-            except ImportError:
-                from langchain_community.chat_models import ChatOllama
-
-            return ChatOllama(
-                model=model,
-                base_url=base_url or "http://localhost:11434",
-                temperature=temperature,
-            )
-        elif gcp_project_id:
-            from langchain_google_vertexai import ChatVertexAI
-
-            return ChatVertexAI(
-                model=model,
-                project=gcp_project_id,
-                location=gcp_location or "global",
-                temperature=temperature,
-            )
-        else:
-            return ChatGoogleGenerativeAI(
-                model=model, google_api_key=api_key, temperature=temperature
-            )
+        return ChatGoogleGenerativeAI(
+            model=model, google_api_key=api_key, temperature=temperature
+        )
 
     @staticmethod
     def create_database_connection_from_config(

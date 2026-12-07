@@ -1,46 +1,36 @@
 """
-Unit tests for LLMFactory and Config provider switching.
+Unit tests for LLMFactory and Config (Gemini API).
 """
-import os
 import pytest
-from unittest.mock import patch, MagicMock
 from app.core.config.config import Config
 from app.infrastructure.llm.llm_setup import LLMFactory
 
 
 class TestLLMFactoryAndConfig:
-    def test_config_ollama_provider(self, monkeypatch):
-        """Test Config initialization and validation for Ollama provider."""
-        monkeypatch.setenv("LLM_PROVIDER", "ollama")
-        monkeypatch.setenv("DEFAULT_MODEL", "qwen2.5-coder:7b")
-        monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-        monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
+    def test_config_gemini_provider(self, monkeypatch):
+        """Test Config initialization and validation with GOOGLE_API_KEY."""
+        monkeypatch.setenv("GOOGLE_API_KEY", "fake-test-key")
+        monkeypatch.setenv("DEFAULT_MODEL", "gemini-2.5-flash")
 
         config = Config()
-        assert config.llm_provider == "ollama"
-        assert config.model_name == "qwen2.5-coder:7b"
-        assert config.api_key == ""
+        assert config.model_name == "gemini-2.5-flash"
+        assert config.api_key == "fake-test-key"
         assert config.validate_config() is True
 
-    def test_create_llm_ollama(self):
-        """Test LLMFactory creates ChatOllama for ollama provider."""
-        llm = LLMFactory.create_llm(
-            provider="ollama",
-            model="qwen2.5-coder:7b",
-            base_url="http://localhost:11434",
-            temperature=0.0,
-        )
-        assert llm is not None
-        assert getattr(llm, "model", None) == "qwen2.5-coder:7b"
-        assert hasattr(llm, "bind_tools")
+    def test_config_missing_api_key_raises(self, monkeypatch):
+        """Test Config raises ValueError when GOOGLE_API_KEY is missing."""
+        monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+        with pytest.raises(ValueError, match="Google API key not found"):
+            Config()
 
     def test_create_llm_gemini(self):
-        """Test LLMFactory creates ChatGoogleGenerativeAI for gemini provider."""
+        """Test LLMFactory creates ChatGoogleGenerativeAI for Gemini."""
         llm = LLMFactory.create_llm(
-            provider="gemini",
             api_key="fake-test-key",
-            model="gemini-1.5-flash",
+            model="gemini-2.5-flash",
             temperature=0.0,
         )
         assert llm is not None
-        assert getattr(llm, "model", None) == "gemini-1.5-flash"
+        assert getattr(llm, "model", None) == "gemini-2.5-flash"
+        assert hasattr(llm, "bind_tools")
