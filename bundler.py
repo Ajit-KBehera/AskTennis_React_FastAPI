@@ -6,7 +6,7 @@ OUTPUT_FILE = "codebase_context.txt"
 IGNORE_DIRS = {
     ".git",
     "__pycache__",
-    "venv",
+    ".venv",
     "env",
     ".idea",
     ".vscode",
