@@ -242,7 +242,7 @@ class LangGraphBuilder:
             )
 
             # If SQL query results are present or max tool turns reached, transition to synthesis
-            if has_sql or current_tool_turns >= 3:
+            if has_sql or current_tool_turns >= 10:
                 phase = "synthesis"
             else:
                 phase = "query_generation"
@@ -278,83 +278,11 @@ class LangGraphBuilder:
                 response = synthesis_llm.invoke(formatted_prompt)
             else:
                 response = self.llm_with_tools.invoke(formatted_prompt)
-                # Auto-extract tool calls if the local model rendered them as text/JSON in content
-                self._extract_tool_calls_from_content(response)
 
             return_state["messages"] = cast(List[BaseMessage], [response])
             return return_state
 
         return call_agent
-
-    def _extract_tool_calls_from_content(self, message: Any) -> None:
-        """
-        Extract tool calls if the model outputted them as JSON/text in content
-        instead of the structured tool_calls field (common with open-weights/local models).
-        """
-        if not isinstance(message, AIMessage) or getattr(message, "tool_calls", None):
-            return
-        content = message.content
-        if not isinstance(content, str):
-            return
-        text = content.strip()
-        if text.startswith("```json"):
-            text = text[7:]
-            if text.endswith("```"):
-                text = text[:-3]
-            text = text.strip()
-        elif text.startswith("```"):
-            text = text[3:]
-            if text.endswith("```"):
-                text = text[:-3]
-            text = text.strip()
-
-        if text.startswith("{") and not text.endswith("}"):
-            text += "}"
-
-        import json
-        import uuid
-        import re
-
-        data = None
-        if "{" in text and "}" in text:
-            try:
-                data = json.loads(text)
-            except Exception:
-                pass
-
-        if not data or not isinstance(data, dict) or "name" not in data:
-            # Fallback to regex pattern matching for {"name": "tool_name", ...}
-            m_name = re.search(r'"name":\s*"([^"]+)"', text)
-            if m_name:
-                tool_name = m_name.group(1)
-                m_query = re.search(r'"query":\s*"([^"]+)"', text)
-                m_terms = re.search(r'"terms":\s*(\[[^\]]*\]|"[^"]*")', text)
-                args: Dict[str, Any] = {}
-                if m_query:
-                    args = {"query": m_query.group(1)}
-                elif m_terms:
-                    try:
-                        args = {"terms": json.loads(m_terms.group(1))}
-                    except Exception:
-                        args = {"terms": m_terms.group(1)}
-                data = {"name": tool_name, "arguments": args}
-
-        if isinstance(data, dict) and "name" in data:
-            args = data.get("arguments", data.get("parameters", {}))
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except Exception:
-                    args = {"query": args}
-            message.tool_calls = [
-                {
-                    "name": data["name"],
-                    "args": args if isinstance(args, dict) else {"query": args},
-                    "id": f"call_{uuid.uuid4().hex[:8]}",
-                }
-            ]
-            # Clear raw tool call JSON from text content so it is not treated as final text answer
-            message.content = ""
 
     def create_tool_node(self):
         """
